@@ -1,3 +1,4 @@
+# model.py
 from pydantic import BaseModel
 from typing import List, Optional
 
@@ -6,7 +7,7 @@ class AnalyzeRequest(BaseModel):
     text: str
     lang: Optional[str] = "en"
 
-class Highligh(BaseModel):   
+class Highligh(BaseModel):
     text: str
     start: int
     end: int

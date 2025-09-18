@@ -4,18 +4,19 @@ from typing import Optional
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 from PIL import Image
 import pytesseract
+import logging
 
 from utils import split_sentences_with_indices
 from vertex_ai import call_gemini_with_json
 from model import AnalyzeResponse, Highligh, RelatedArticle
 
 router = APIRouter()
-
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
 
 def ocr_with_pytesseract(image_bytes: bytes, lang: str = "eng") -> str:
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     return pytesseract.image_to_string(image, lang=lang)
-
 
 @router.post("/process", response_model=AnalyzeResponse)
 async def process_input(
@@ -30,41 +31,36 @@ async def process_input(
     - OR plain text -> analyze
     Exactly ONE must be provided, otherwise error.
     """
-
     if (image is None and not text) or (image is not None and text):
         raise HTTPException(
             status_code=400,
             detail="You must provide exactly one of 'text' or 'image'."
         )
 
-
     if image:
         contents = await image.read()
         try:
-            plain_text = ocr_with_pytesseract(
-                contents, lang=("eng" if "en" in (lang or "") else "eng")
-            )
+            plain_text = ocr_with_pytesseract(contents, lang=("eng" if "en" in (lang or "") else "eng"))
         except Exception as e:
+            logger.exception("OCR failed")
             raise HTTPException(status_code=500, detail=f"OCR failed: {e}")
     else:
-        plain_text = text
+        plain_text = text or ""
 
     sentences = split_sentences_with_indices(plain_text)
     available_articles = []
-    print(sentences)
-
+    logger.debug("Sentences parsed for user_id=%s: %s", user_id, sentences[:10])
 
     try:
-        ai_parsed = call_gemini_with_json(
-            user_sentences=sentences, available_articles=available_articles
-        )
+        ai_parsed = call_gemini_with_json(user_sentences=sentences, available_articles=available_articles)
     except Exception as e:
+        logger.exception("Vertex call failed")
         highlights = [
             Highligh(
-                text=s["sentence"] if "sentence" in s else s.get("text", ""),
+                text=s.get("text", ""),
                 start=s.get("start", 0),
                 end=s.get("end", 0),
-             tag=False,
+                tag=False,
                 reason="AI error",
             )
             for s in sentences

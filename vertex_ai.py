@@ -1,16 +1,19 @@
 # vertex_ai.py
-import json
 import os
+import json
+import re
 from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 from google import genai
+import logging
 
-# Load env vars
 load_dotenv()
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
 
 PROJECT = os.getenv("VERTEX_PROJECT")
 LOCATION = os.getenv("VERTEX_REGION", "us-central1")
-MODEL_NAME = os.getenv("VERTEX_MODEL", "gemini-1.5-flash")
+MODEL_NAME = os.getenv("VERTEX_MODEL", "gemini-2.5-flash")
 
 SYSTEM_PROMPT = """
 You are a strict, impartial fact-checking assistant. ALWAYS return exactly ONE JSON object and nothing else.
@@ -28,36 +31,85 @@ The JSON must have the following top-level keys:
     text (string), start (int), end (int), tag (boolean), reason (string), evidence_refs (array)
 """
 
+def _strip_code_fence(s: str) -> str:
+    """Remove common fenced code blocks like ```json ... ```"""
+    if not s:
+        return s
+    # Remove leading code fence markers (```json) and trailing fences
+    s = re.sub(r"^```(?:json|js|python|text)?\s*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*```$", "", s, flags=re.IGNORECASE)
+    return s
+
 def parse_json_from_model(raw_text: str) -> Dict[str, Any]:
-    raw_text = raw_text.strip()
+    """
+    Try to extract a single JSON object from the model output.
+    - Strip code fences
+    - Try direct json.loads
+    - If that fails, find the first balanced { ... } block
+    - If still fails, raise with helpful debug snippet
+    """
+    if raw_text is None:
+        raise ValueError("Model returned no text")
+
+    t = raw_text.strip()
+    t = _strip_code_fence(t).strip()
+
+    # Try direct parse
     try:
-        return json.loads(raw_text)
+        return json.loads(t)
     except json.JSONDecodeError:
-        start = raw_text.find("{")
-        end = raw_text.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            candidate = raw_text[start:end+1]
-            return json.loads(candidate)
-        raise ValueError(f"Model output not valid JSON. Raw: {raw_text}")
+        # Find first '{' and attempt to match braces
+        start = t.find("{")
+        if start == -1:
+            raise ValueError(f"Model output did not contain '{{' - raw head: {t[:400]!r}")
+
+        stack = 0
+        end_idx = -1
+        for i in range(start, len(t)):
+            if t[i] == "{":
+                stack += 1
+            elif t[i] == "}":
+                stack -= 1
+                if stack == 0:
+                    end_idx = i
+                    break
+
+        if end_idx != -1:
+            candidate = t[start:end_idx+1]
+            try:
+                return json.loads(candidate)
+            except json.JSONDecodeError:
+                raise ValueError(f"Model output JSON candidate invalid. Candidate head: {candidate[:800]!r}")
+        else:
+            # truncated JSON (no matching closing brace)
+            raise ValueError(f"Model output appears truncated or missing closing '}}'. Raw head: {t[:800]!r}")
 
 def call_gemini_with_json(
     user_sentences: List[Dict[str, Any]],
     available_articles: Optional[List[Dict[str, Any]]] = None,
-    max_output_tokens: int = 1024,
+    max_output_tokens: int = 4096,
     temperature: float = 0.0
 ) -> Dict[str, Any]:
+    """
+    Build the prompt from user_sentences and available_articles, call Vertex (via google.genai),
+    and return parsed JSON as python dict.
+    """
     if available_articles is None:
         available_articles = []
 
-    sentences_text = "\n".join([f'{i+1}) "{s["text"]}"' for i, s in enumerate(user_sentences)])
+    # Defensive: accept either "text" or legacy "sentence"
+    sentences_text = "\n".join(
+        [f'{i+1}) "{(s.get("text") or s.get("sentence") or "")}"' for i, s in enumerate(user_sentences)]
+    )
+
     articles_text = ""
     if available_articles:
         parts = []
         for a in available_articles:
             parts.append(
                 f'- id: {a.get("id","unknown")}\n'
-                f'  title: {a.get("title")}\n'
-                f'  url: {a.get("url")}\n'
+                f'  title: {a.get("title","")}\n'
+                f'  url: {a.get("url","")}\n'
                 f'  snippet: {a.get("snippet","")}\n'
                 f'  source: {a.get("source","")}\n'
                 f'  published_at: {a.get("published_at","")}\n'
@@ -77,15 +129,20 @@ Task:
 3) Return JSON strictly following the schema in SYSTEM_PROMPT.
 """
 
+    prompt = SYSTEM_PROMPT + "\n" + user_instructions
+
+    logger.debug("Calling Vertex model=%s project=%s location=%s", MODEL_NAME, PROJECT, LOCATION)
+    logger.debug("PROMPT HEAD:\n%s", prompt[:4000])  # print only beginning
+
     client = genai.Client(vertexai=True, project=PROJECT, location=LOCATION)
 
     resp = client.models.generate_content(
         model=MODEL_NAME,
-        contents=SYSTEM_PROMPT + "\n" + user_instructions,
+        contents=prompt,
         config={"temperature": temperature, "max_output_tokens": max_output_tokens},
     )
 
-    raw_text = resp.text
+    raw_text = getattr(resp, "text", None) or str(resp)
     print("=== RAW MODEL OUTPUT ===")
     print(raw_text)
     print("========================")
