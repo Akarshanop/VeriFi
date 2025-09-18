@@ -72,7 +72,6 @@ async def process_input(
             related_articles=[],
             explanation=f"AI analysis failed: {str(e)}",
         )
-
     highlights = [
         Highligh(
             text=s.get("text", ""),
@@ -83,7 +82,7 @@ async def process_input(
         )
         for s in ai_parsed.get("sentence_breakdown", [])
     ]
-
+    print("Highlights:", highlights)
     related_articles = [
         RelatedArticle(
             title=a.get("title", ""),

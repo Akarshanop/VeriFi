@@ -12,7 +12,6 @@ def split_sentences_with_indices(text: str) -> List[Dict]:
     if not text:
         return sentences
 
-    # The regex finds runs that end with punctuation (or end-of-string)
     for match in re.finditer(r'[^.!?]+[.!?]?', text, flags=re.DOTALL):
         sentence = match.group().strip()
         if sentence:

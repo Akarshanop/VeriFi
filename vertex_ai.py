@@ -1,4 +1,3 @@
-# vertex_ai.py
 import os
 import json
 import re
@@ -35,7 +34,6 @@ def _strip_code_fence(s: str) -> str:
     """Remove common fenced code blocks like ```json ... ```"""
     if not s:
         return s
-    # Remove leading code fence markers (```json) and trailing fences
     s = re.sub(r"^```(?:json|js|python|text)?\s*", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\s*```$", "", s, flags=re.IGNORECASE)
     return s
@@ -87,7 +85,7 @@ def parse_json_from_model(raw_text: str) -> Dict[str, Any]:
 def call_gemini_with_json(
     user_sentences: List[Dict[str, Any]],
     available_articles: Optional[List[Dict[str, Any]]] = None,
-    max_output_tokens: int = 4096,
+    max_output_tokens: int = 50000,
     temperature: float = 0.0
 ) -> Dict[str, Any]:
     """
@@ -132,7 +130,7 @@ Task:
     prompt = SYSTEM_PROMPT + "\n" + user_instructions
 
     logger.debug("Calling Vertex model=%s project=%s location=%s", MODEL_NAME, PROJECT, LOCATION)
-    logger.debug("PROMPT HEAD:\n%s", prompt[:4000])  # print only beginning
+    logger.debug("PROMPT HEAD:\n%s", prompt[:4000]) 
 
     client = genai.Client(vertexai=True, project=PROJECT, location=LOCATION)
 
