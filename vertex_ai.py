@@ -146,3 +146,58 @@ Task:
     print("========================")
 
     return parse_json_from_model(raw_text)
+
+
+def map_words_to_sentence_boxes(full_text: str, ocr_words: List[Dict], sentences: List[Dict]) -> List[List[List[List[int]]]]:
+    """
+    Map OCR word bounding boxes to sentences.
+    Returns a list (one element per sentence) of lists of word bboxes.
+    Each bbox is [[x1,y1],[x2,y2],[x3,y3],[x4,y4]] as ints.
+
+    Heuristic:
+    - Walk the full_text left-to-right.
+    - For each ocr_word, find the next occurrence of ocr_word['text'] in full_text from the current index.
+    - Record the word's char start/end (start inclusive, end exclusive).
+    - Then for each sentence, collect any word whose char range overlaps the sentence char range.
+    """
+    # defensive defaults
+    if not full_text:
+        return [[] for _ in sentences]
+
+    cursor = 0
+    word_char_ranges = []  
+    lower_text = full_text 
+
+    for w in ocr_words:
+        wtext = w.get("text", "")
+        bbox = w.get("bbox")
+        if not wtext:
+            continue
+        idx = lower_text.find(wtext, cursor)
+        if idx == -1:
+            idx = lower_text.lower().find(wtext.lower(), cursor)
+        if idx == -1:
+            idx = lower_text.find(wtext)
+        if idx == -1:
+            start = cursor
+            end = cursor + len(wtext)
+            cursor = end
+        else:
+            start = idx
+            end = idx + len(wtext)
+            cursor = end
+        word_char_ranges.append({"start": start, "end": end, "bbox": bbox, "text": wtext})
+
+    sentence_boxes = []
+    for s in sentences:
+        s_start = s.get("start", 0)
+        s_end = s.get("end", 0)
+        boxes = []
+        for wr in word_char_ranges:
+            # overlap test
+            if wr["end"] > s_start and wr["start"] < s_end:
+                if wr.get("bbox"):
+                    boxes.append(wr["bbox"])
+        sentence_boxes.append(boxes)
+
+    return sentence_boxes
